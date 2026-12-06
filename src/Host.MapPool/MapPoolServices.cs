@@ -14,7 +14,8 @@ public static class MapPoolServices
 {
     public static IServiceCollection AddHostMapPool(this IServiceCollection services, MapPoolLayoutOptions? layout = null)
     {
-        services.AddSingleton(layout ?? new MapPoolLayoutOptions());
+        // A composition root may have bound its own (the service: section MapPoolLayout); it wins.
+        services.TryAddSingleton(layout ?? new MapPoolLayoutOptions());
         services.TryAddSingleton(sp => new LevelStorage(sp.GetRequiredService<ServiceOptions>().MapPool));
         services.TryAddSingleton<PoolSignal>();
         services.TryAddSingleton(sp => new PackCatalog(sp.GetRequiredService<IHostData>(), sp.GetRequiredService<IPackValidator>(),

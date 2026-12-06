@@ -18,6 +18,23 @@ public interface IGameRules
     /// <summary>Whether a kill drops, and which tier (D-H1). Pure; the service replays it on every Reveal.</summary>
     KillRoll KillRoll(ulong instanceSeed, uint killSeq, string robotTemplate, int depth, int partySize);
 
+    /// <summary>
+    /// One eligible player's kill roll (contract 1.4): <paramref name="roller"/> is the sheet of the
+    /// character the roll is for, so the rules can raise the item chance by that hero's magic find.
+    /// Pure, replayed on every reveal and mint with the sheet the host holds for that character. The
+    /// ledger calls this member; the default is the 1.0 one, which takes no player.
+    /// </summary>
+    KillRoll KillRoll(ulong instanceSeed, uint killSeq, string robotTemplate, int depth, int partySize, CharacterSheet roller) =>
+        KillRoll(instanceSeed, killSeq, robotTemplate, depth, partySize);
+
+    /// <summary>
+    /// The potion one eligible player's kill roll gave instead of an item (contract 1.4.1), as the item
+    /// the host mints, or null when the roll gave none. Pure in its inputs, as <c>KillRoll</c>'s 1.4 member
+    /// is (the same roll, by the same sheet), so the host replays it for a potion mint
+    /// (<c>MintDrops</c> at tier <c>-2</c>). The default is none.
+    /// </summary>
+    RolledItem? KillPotion(ulong instanceSeed, uint killSeq, string robotTemplate, int depth, int partySize, CharacterSheet roller) => null;
+
     /// <summary>A boss's or champion's own table (D13), per player, synchronous.</summary>
     IReadOnlyList<RolledItem> BossDrops(ItemRollContext ctx, string robotTemplate, ulong seed);
 
@@ -228,7 +245,30 @@ public sealed record ItemChange(IReadOnlyList<int> Consumed, IReadOnlyList<Rolle
     public bool Ok => Refusal is null;
 }
 
-public sealed record RoomInfo(string Name, IReadOnlyList<string> Tags, int Weight, int MinDepth, int MaxDepth);
+public sealed record RoomInfo(string Name, IReadOnlyList<string> Tags, int Weight, int MinDepth, int MaxDepth)
+{
+    /// <summary>The cells the room covers along its own x (east) (contract 1.4): 1 for a room of one cell, and for a library that did not say.</summary>
+    public int CellsX { get; init; } = 1;
+
+    /// <summary>The cells the room covers along its own y (north) (contract 1.4).</summary>
+    public int CellsY { get; init; } = 1;
+
+    /// <summary>
+    /// The room's door sockets, unturned (contract 1.4), or null when its library did not say: a pack
+    /// uploaded before 1.4, whose rules read a room's doors from its name as they always have.
+    /// </summary>
+    public IReadOnlyList<DoorSocket>? Sockets { get; init; }
+}
+
+/// <summary>A wall of a room, unturned, in the map tools' frame: east is +x, north is +y (contract 1.4).</summary>
+public enum RoomSide { North = 0, East = 1, South = 2, West = 3 }
+
+/// <summary>
+/// One door socket of a room (contract 1.4): the wall it opens in, unturned, and the cell edge along
+/// that wall, 0 in a room of one cell; counted from the west on north and south, from the south on
+/// east and west (the map tools' socket <c>east1</c> is <c>(East, 1)</c>).
+/// </summary>
+public readonly record struct DoorSocket(RoomSide Side, int Offset);
 
 public sealed record LayoutKey(string Library, int Depth, int Difficulty, ulong Seed, IReadOnlyList<RoomInfo> Rooms);
 

@@ -139,14 +139,15 @@ public sealed partial class DescentLedger(IRulesProvider rules, IOptions<Service
     public async Task<(ItemRecord Item, long Australium)> Reveal(IWriteTx tx, InstanceRecord caller, string characterId, byte[] token,
         string itemId, uint killSeq, string robotTemplate, IReadOnlyList<string> nearby, string requestId, bool australiumPile = false)
     {
-        var (_, _) = await Leased(tx, caller, characterId, token);
+        var (ch, _) = await Leased(tx, caller, characterId, token);
         var r = RulesFor(caller);
         var item = await tx.Items.Get(itemId) ?? throw HostRefusal.NotFound("no_item", itemId);
         if (item.State != ItemState.Live || item.OwnerKind != OwnerKind.Reserve || item.OwnerId != characterId || item.InstanceId != caller.Id)
             throw HostRefusal.Precondition("wrong_owner", $"{itemId} is not {characterId}'s reserve on {caller.Id}");
 
         var revealKind = $"reveal:{killSeq}:{characterId}";
-        var roll = r.KillRoll(caller.Seed, killSeq, robotTemplate, caller.Depth, nearby.Count + 1);
+        // Contract 1.4 (descent X1): the roll is the revealing character's, by the sheet the host holds.
+        var roll = r.KillRoll(caller.Seed, killSeq, robotTemplate, caller.Depth, nearby.Count + 1, Sheet(ch));
         if (!roll.Drop || roll.Tier != item.Tier || await tx.Items.HasEvent(caller.Id, revealKind))
         {
             // A refusal rolls the transaction back, so the destruction is its own write; the
@@ -184,22 +185,35 @@ public sealed partial class DescentLedger(IRulesProvider rules, IOptions<Service
 
     /// <summary>
     /// A synchronous mint (§5.2): tier ≥ 0 is the empty-reserve fallback for one kill (the
-    /// kill roll must give that tier); tier -1 is a boss or champion table, per player.
+    /// kill roll must give that tier); tier -1 is a boss or champion table, per player; tier -2
+    /// (SDK 2.10.1, contract 1.4.1) the potion the killer's roll of the kill gave instead of an
+    /// item (<c>KillPotion</c>, replayed with the killer's sheet; none is <c>forged_reveal</c>).
     /// Each (instance, kill) mints at most once.
     /// </summary>
+    /// <summary>The <see cref="MintDrops"/> tier that mints a kill's potion (SDK 2.10.1).</summary>
+    public const int PotionTier = -2;
+
     public async Task<IReadOnlyList<ItemRecord>> MintDrops(IWriteTx tx, InstanceRecord caller, string killerId, byte[] token,
         string robotTemplate, IReadOnlyList<string> nearby, uint killSeq, int tier, string requestId)
     {
         var (killer, _) = await Leased(tx, caller, killerId, token);
         var r = RulesFor(caller);
-        var kind = $"mintdrops:{killSeq}";
+        // A kill's potion is its own once-only mint: a champion's seat 0 rolls its potion with the kill's own number,
+        // which its boss table mints under too, and the two are both owed.
+        var kind = tier == PotionTier ? $"mintpotion:{killSeq}" : $"mintdrops:{killSeq}";
         if (await tx.Items.HasEvent(caller.Id, kind))
             throw HostRefusal.Precondition("forged_reveal", $"kill {killSeq} already minted");
         var row = r.LevelTable(caller.Depth);
         var minted = new List<ItemRecord>();
-        if (tier >= 0)
+        if (tier == PotionTier)
         {
-            var roll = r.KillRoll(caller.Seed, killSeq, robotTemplate, caller.Depth, nearby.Count + 1);
+            var potion = r.KillPotion(caller.Seed, killSeq, robotTemplate, caller.Depth, nearby.Count + 1, Sheet(killer))
+                ?? throw HostRefusal.Precondition("forged_reveal", $"kill {killSeq} of {robotTemplate} rolls no potion");
+            minted.Add(await tx.Items.Mint(ToNew(potion, killer.Level, killerId), OwnerKind.World, caller.Id, caller.Id, -1, "kill_potion", requestId));
+        }
+        else if (tier >= 0)
+        {
+            var roll = r.KillRoll(caller.Seed, killSeq, robotTemplate, caller.Depth, nearby.Count + 1, Sheet(killer));
             if (!roll.Drop || roll.Tier != tier)
                 throw HostRefusal.Precondition("forged_reveal", $"kill {killSeq} rolls drop={roll.Drop} tier={roll.Tier}, not {tier}");
             var ctx = new ItemRollContext(killer.ClassName, killer.Level, caller.Depth, row.ItemLevel, tier, row.LootTable, "fallback");
@@ -292,12 +306,12 @@ public sealed partial class DescentLedger(IRulesProvider rules, IOptions<Service
     public async Task<ItemRecord> KillAustralium(IWriteTx tx, InstanceRecord caller, string killerId, byte[] token,
         uint killSeq, string robotTemplate, int partySize, string requestId)
     {
-        await Leased(tx, caller, killerId, token);
+        var (killer, _) = await Leased(tx, caller, killerId, token);
         var r = RulesFor(caller);
         var target = $"{caller.Id}:{killSeq}";
         if (await tx.Audit.Count(new AuditQuery(Action: PileMintedAction, Target: target)) > 0)
             throw HostRefusal.Precondition("already_minted", $"kill {killSeq} of {caller.Id} already has its pile");
-        var roll = r.KillRoll(caller.Seed, killSeq, robotTemplate, caller.Depth, Math.Max(1, partySize));
+        var roll = r.KillRoll(caller.Seed, killSeq, robotTemplate, caller.Depth, Math.Max(1, partySize), Sheet(killer));
         if (roll.Australium <= 0) throw HostRefusal.Precondition("no_australium", $"kill {killSeq} of {robotTemplate} rolls no Australium");
         var data = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new PileData(killerId, killSeq, robotTemplate));
         var pile = await tx.Items.Mint(new NewItem(0, AustraliumPile, 0, 0, (int)Math.Min(int.MaxValue, roll.Australium), true, data, 0),
@@ -712,22 +726,67 @@ public sealed partial class DescentLedger(IRulesProvider rules, IOptions<Service
         return moved;
     }
 
-    /// <summary>The character's own corpse on this level: as many items as fit come back, the rest stay; the Australium comes back.</summary>
+    /// <summary>Mint reasons of a starting kit: at creation, and at every softcore death (2.9).</summary>
+    static bool IsKit(ItemRecord i) => i.MintedBy is "starting_kit" or "respawn_kit";
+
+    /// <summary>
+    /// The character's own corpse on this level (2.9.1), placed as the game's own recovery places it
+    /// (Descent's InventoryRules.Recover). Worn items go back on to their old equipment slot, in slot
+    /// order, then belt items to their old belt slot, each when that slot is free and the rules take
+    /// the item there. Everything else, and whatever could not go back, goes into the first free
+    /// backpack cell; what does not fit stays on the corpse, its place kept. Last, an item packed only
+    /// because a starting-kit item holds its old slot takes that slot back when the rules take it,
+    /// and the kit item gets the backpack cell. The Australium a corpse from before 2.9 holds comes
+    /// back. Returns every item that moved, as it is after: the corpse's, then any kit item it displaced.
+    /// </summary>
     public async Task<IReadOnlyList<ItemRecord>> LootCorpse(IWriteTx tx, InstanceRecord caller, string characterId, byte[] token, string requestId)
     {
         var (ch, _) = await Leased(tx, caller, characterId, token);
         var r = RulesFor(caller);
-        var corpse = await tx.Items.Query(new ItemQuery(OwnerKind: OwnerKind.Corpse, OwnerId: characterId, InstanceId: caller.Id, Take: 10_000));
-        var looted = new List<ItemRecord>();
-        foreach (var i in corpse)
+        var sheet = Sheet(ch);
+        var corpse = (await tx.Items.Query(new ItemQuery(OwnerKind: OwnerKind.Corpse, OwnerId: characterId, InstanceId: caller.Id, Take: 10_000)))
+            .OrderBy(i => i.Container switch { ItemContainer.Equipped => 0, ItemContainer.Belt => 1, _ => 2 }).ThenBy(i => i.Slot).ToList();
+        var held = (await Carried(tx, characterId)).Where(i => i.Container != ItemContainer.Backpack).ToDictionary(i => (i.Container, i.Slot));
+        var after = new Dictionary<string, ItemRecord>();
+
+        bool Fits(ItemRecord i, ItemContainer container, int slot) =>
+            slot >= 0 && slot < r.ContainerSlots(sheet, container) && r.PlaceRefusal(sheet, Decode(r, i), container, slot) is null;
+
+        Task<ItemRecord> ToCharacter(ItemRecord i, ItemContainer container, int slot, OwnerKind from = OwnerKind.Corpse) =>
+            tx.Items.Move(new ItemMove(i.Id, from, OwnerKind.Character, characterId, "loot_corpse", Slot: slot, RequestId: requestId, Container: container));
+
+        // Worn, then belted: back where it was when that place is free and still takes it.
+        foreach (var i in corpse.Where(i => i.Container != ItemContainer.Backpack))
+        {
+            if (held.ContainsKey((i.Container, i.Slot)) || !Fits(i, i.Container, i.Slot)) continue;
+            held[(i.Container, i.Slot)] = after[i.Id] = await ToCharacter(i, i.Container, i.Slot);
+        }
+
+        // The rest into the backpack, as far as it goes.
+        var packed = new List<(ItemRecord Was, ItemRecord Now)>();
+        foreach (var i in corpse.Where(i => !after.ContainsKey(i.Id)))
         {
             int slot;
             try { slot = await FreeSlot(tx, r, ch); }
             catch (HostRefusal) { break; }
-            looted.Add(await tx.Items.Move(new ItemMove(i.Id, OwnerKind.Corpse, OwnerKind.Character, characterId, "loot_corpse", Slot: slot, RequestId: requestId)));
+            var now = after[i.Id] = await ToCharacter(i, ItemContainer.Backpack, slot);
+            packed.Add((i, now));
         }
+
+        // The kit a death gave gives its places back: a swap, so the backpack never fills by it.
+        var displaced = new List<ItemRecord>();
+        foreach (var (was, now) in packed)
+        {
+            if (was.Container == ItemContainer.Backpack || !held.TryGetValue((was.Container, was.Slot), out var kit) || !IsKit(kit)) continue;
+            if (!Fits(was, was.Container, was.Slot)) continue;
+            var back = await ToCharacter(now, was.Container, was.Slot, OwnerKind.Character);
+            var kitNow = await ToCharacter(kit, ItemContainer.Backpack, now.Slot, OwnerKind.Character);
+            held[(was.Container, was.Slot)] = after[was.Id] = back;
+            displaced.Add(kitNow);
+        }
+
         await ReturnCorpseAustralium(tx, characterId, caller.Id, "loot_corpse");
-        return looted;
+        return [.. corpse.Where(i => after.ContainsKey(i.Id)).Select(i => after[i.Id]), .. displaced];
     }
 
     static async Task ReturnCorpseAustralium(IWriteTx tx, string characterId, string instanceId, string reason)

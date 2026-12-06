@@ -30,6 +30,9 @@ public static class ServiceApp
         builder.Services.AddSingleton<IValidateOptions<ServiceOptions>>(new DetailedValidator(builder.Environment.EnvironmentName));
         builder.Services.AddSingleton(TimeProvider.System);
         builder.Services.AddDescentService();
+        // How the pool lays levels out (MapPoolLayoutOptions' section), read from the final configuration.
+        builder.Services.AddSingleton(sp =>
+            sp.GetRequiredService<IConfiguration>().GetSection("MapPoolLayout").Get<MapPoolLayoutOptions>() ?? new MapPoolLayoutOptions());
         builder.Services.AddHostAdmin(builder.Configuration);
 
         configure?.Invoke(builder);

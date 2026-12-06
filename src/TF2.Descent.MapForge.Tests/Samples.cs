@@ -10,6 +10,13 @@ namespace TF2.Descent.MapForge.Tests;
 /// copied into this repo, never written: a copy goes to a temp folder with our library.json
 /// beside it). It compiles with no Steam install: its gameinfo mounts only its own folder.
 /// A missing root is a failure, never a skip.
+/// <para>
+/// A fixture, not a library to host: its rooms carry no <c>room_role</c>, and since map tools
+/// dc1e00a a level's up and down rooms are the rooms' own roles, not the manifest's tags, so the
+/// service's own validation (level transitions on) refuses it at the trial link ("0 up rooms").
+/// Facts that link it switch transitions off. A hosted descent bakes the game's libraries
+/// (source-sdk-sharp's <c>tools/local-hosted --depths</c>).
+/// </para>
 /// </summary>
 public static class Samples
 {

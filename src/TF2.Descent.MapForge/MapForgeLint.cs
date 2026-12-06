@@ -35,13 +35,16 @@ public static class MapForgeLint
     public const string TagCoverage = "tag_coverage";
     public const string Marker = "marker";
     public const string Role = "role";
+    public const string Socket = "socket";
 
     /// <summary>
     /// R19's jump volume measured from brushes is not linted: the tools expose no cheap per-room
     /// brush query at 83bbf57 (a room's brushes are only reachable by loading the VMF through
     /// <c>MapFileLoader</c> with content). Named here so a report can say what was not checked.
+    /// A marker that is a point of interest is read from the room's navigation (<see cref="PackValidator.PoiTypesAsync"/>),
+    /// where the tools put it only once their agent fits there.
     /// </summary>
-    public const string NotChecked = "R19 jump volume (no brush query in the tools); nav fragment covering every marker (no public POI reader on a pack)";
+    public const string NotChecked = "R19 jump volume (no brush query in the tools)";
 
     /// <summary>
     /// Lints a library source: the tools split it (and, given content, run
@@ -137,6 +140,8 @@ public static class MapForgeLint
                 findings.Add(new LintFinding(DepthRange, name, $"depths [{string.Join(", ", e.Depths)}] is not [min, max] with 1 <= min <= max"));
             if (e.Weight < 1)
                 findings.Add(new LintFinding(DepthRange, name, $"weight {e.Weight} is below 1"));
+            try { LibraryManifest.SocketsOf(name, e); }
+            catch (InvalidDataException x) { findings.Add(new LintFinding(Socket, name, x.Message)); }
             if (byName.TryGetValue(name, out var facts))
             {
                 foreach (var marker in e.Markers.Where(k => !facts.Markers.Contains(k)))

@@ -104,6 +104,16 @@ public sealed class FakeGameRules : IGameRules
         };
     }
 
+    /// <summary>A kill that drops no item gives a small health potion when its hash is even (contract 1.4.1); the roll is the 1.0 one.</summary>
+    public RolledItem? KillPotion(ulong instanceSeed, uint killSeq, string robotTemplate, int depth, int partySize, CharacterSheet roller)
+    {
+        if (KillRoll(instanceSeed, killSeq, robotTemplate, depth, partySize).Drop) return null;
+        if (Hash("kill-potion", instanceSeed, killSeq, robotTemplate) % 2 != 0) return null;
+        var who = SheetCodec.Read(roller);
+        var ctx = new ItemRollContext(who.ClassName, who.Level, depth, Math.Max(1, depth), 0, "potion", NamedBase + "health_small");
+        return RollItem(ctx, Hash("kill-potion-item", instanceSeed, killSeq, who.Name));
+    }
+
     /// <summary>One container in four holds a small health potion for its opener.</summary>
     public IReadOnlyList<RolledItem> ContainerDrops(ulong instanceSeed, uint containerSeq, int depth, CharacterSheet opener)
     {
