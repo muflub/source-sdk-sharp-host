@@ -176,10 +176,11 @@ public static class PackLinker
             using var buffer = new MemoryStream();
             await BspFile.SaveAsync(link.Bsp, buffer, BspWriteMode.Canonical, ct);
             var bytes = buffer.ToArray();
-            // The linker writes a turned room's faces with the wrong side flag: fixed before anything reads the bytes
-            // (the .map2d's checksum below is the fixed map's).
+            // Map tools before 1.0.8 wrote a turned room's faces with the wrong side flag; current ones write it, so
+            // this sets none. A guard against an older MapToolsRoot, before anything reads the bytes (the .map2d's
+            // checksum below is the fixed map's); FaceSidesFacts holds the count at 0.
             var turned = FaceSides.Fix(bytes);
-            log.AppendLine($"face sides: {turned} turned-room face(s) set to draw from the front");
+            log.AppendLine($"face sides: {turned} face(s) set to draw from the front (0 unless the map tools predate 1.0.8)");
             var bspPath = Path.Combine(outputDirectory, mapName + ".bsp");
             await File.WriteAllBytesAsync(bspPath, bytes, ct);
             log.AppendLine($"linked {mapName}: {link.Plan.Layout.Rooms.Count} rooms, {link.Vis.ClusterCount} clusters, {bytes.Length} bytes");

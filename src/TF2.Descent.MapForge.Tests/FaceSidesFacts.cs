@@ -5,8 +5,9 @@ namespace TF2.Descent.MapForge.Tests;
 
 /// <summary>
 /// A linked level draws its turned rooms' faces from the front: every face's side flag agrees with the node it is
-/// filed on, in both face lumps (the map tools' linker gets it wrong for every turned room; live 2026-12-06 a hosted
-/// depth 1 showed the void through 409 faces).
+/// filed on, in both face lumps (the map tools' linker got it wrong for every turned room before MapTools 1.0.8; live
+/// 2026-12-06 a hosted depth 1 showed the void through 409 faces). The map tools now write the flag and
+/// <see cref="FaceSides.Fix"/> stays only as a guard, so the link's own flags are held at right: the guard sets none.
 /// </summary>
 public sealed class FaceSidesFacts
 {
@@ -62,13 +63,18 @@ public sealed class FaceSidesFacts
         Assert.Equal(onPair, side1);
     }
 
+    /// <summary>
+    /// The map tools wrote every side flag, so the guard set none: a regression in the linker fails here rather than
+    /// hiding behind <see cref="FaceSides.Fix"/> (the pair-plane fact below shows the sample has turned faces to get
+    /// wrong).
+    /// </summary>
     [Fact]
-    public async Task The_sample_levels_turned_rooms_had_faces_to_set()
+    public async Task The_map_tools_wrote_every_side_flag_so_the_guard_set_none()
     {
         var files = await LinkedSampleAsync();
 
         var line = Assert.Single(files.Log.Split('\n'), l => l.StartsWith("face sides: ", StringComparison.Ordinal));
-        Assert.True(int.Parse(line.Split(' ')[2], System.Globalization.CultureInfo.InvariantCulture) > 0, line);
+        Assert.Equal(0, int.Parse(line.Split(' ')[2], System.Globalization.CultureInfo.InvariantCulture));
     }
 
     [Fact]
