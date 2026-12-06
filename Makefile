@@ -35,7 +35,7 @@ SLN           := Host.slnx
         bake live-h0 live-h4 live-h5 live-h6 live-h7 live-h9 live-s1 maptools-clean
 
 setup:
-	@if [ ! -d "$(MAPTOOLS_ROOT)/.git" ]; then git clone "$(MAPTOOLS_REPO)" "$(MAPTOOLS_ROOT)"; fi
+	@if [ ! -e "$(MAPTOOLS_ROOT)/.git" ]; then git clone "$(MAPTOOLS_REPO)" "$(MAPTOOLS_ROOT)"; fi
 	@root=$$(cd "$(MAPTOOLS_ROOT)" && pwd); \
 	if [ -n "$$(git -C "$$root" status --porcelain)" ]; then \
 	  echo "refusing: $$root is dirty (this repo never builds against uncommitted map tools)"; \

@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using TF2.Descent.MapForge;
 using SourceSharp.Host.Abstractions;
+using SourceSharp.Host.Contracts;
 using SourceSharp.Host.MapPool;
 using SourceSharp.Host.Testing;
 
@@ -150,6 +151,18 @@ public sealed class PackValidationFacts : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_pack_s_rooms_keep_their_door_sockets_and_a_room_without_none()
+    {
+        var json = JsonNode.Parse(Samples.ManifestJson)!.AsObject();
+        json["rooms"]!["tee"]!["doors"] = new JsonArray("east", "south", "west");
+        var r = await Upload(json: json.ToJsonString());
+        Assert.True(r.Accepted, string.Join("; ", r.Inspection.Problems));
+        var rooms = _catalog.RoomsOf(r.Pack).ToDictionary(x => x.Name);
+        Assert.Equal([new(RoomSide.East, 0), new(RoomSide.South, 0), new DoorSocket(RoomSide.West, 0)], rooms["tee"].Sockets!);
+        Assert.Null(rooms["hall"].Sockets);
+    }
+
+    [Fact]
     public async Task An_upload_over_the_size_limit_is_refused_and_leaves_no_file()
     {
         var options = new ServiceOptions { MapPool = { MapsPath = Samples.TempDir() }, Admin = { MaxUploadBytes = 1000 } };
@@ -158,5 +171,87 @@ public sealed class PackValidationFacts : IAsyncLifetime
         var e = await Assert.ThrowsAsync<HostRefusal>(() => small.UploadAsync(Samples.Mod, Samples.Library, s, Samples.ManifestJson, null, "upload", "t"));
         Assert.Equal("too_large", e.Reason);
         Assert.Empty(Directory.GetFiles(options.MapPool.MapsPath, "*", SearchOption.AllDirectories));
+    }
+
+    /// <summary>
+    /// The sample with an <c>info_poi</c> of type <c>descent_spawn_pack</c> on the end room's floor,
+    /// baked: the tools compile the point into the room's navigation and strip the entity.
+    /// </summary>
+    static async Task<string> PoiPackAsync()
+    {
+        var lib = Samples.CopyLibrary(editVmf: vmf => vmf + """
+            entity
+            {
+            	"id" "9001"
+            	"classname" "info_poi"
+            	"origin" "1664 128 16"
+            	"poi_type" "descent_spawn_pack"
+            }
+
+            """);
+        var output = Path.Combine(Samples.TempDir(), Samples.Library + ".roompack");
+        var baked = await RoomsBaker.BakeAsync(lib, new BakeSettings(lib.Directory, null, output, Threads: 2, Light: false));
+        Assert.True(baked.Ok, baked.Log);
+        return baked.PackPath;
+    }
+
+    /// <summary>The sample's manifest with <paramref name="marker"/> added to the end room's markers.</summary>
+    static string EndMarkers(string marker)
+    {
+        var json = JsonNode.Parse(Samples.ManifestJson)!.AsObject();
+        json["rooms"]!["end"]!["markers"]!.AsArray().Add(marker);
+        return json.ToJsonString();
+    }
+
+    [Fact]
+    public async Task A_marker_compiled_into_the_room_s_navigation_is_in_the_room()
+    {
+        var r = await Upload(await PoiPackAsync(), json: EndMarkers("descent_spawn_pack"));
+        Assert.True(r.Accepted, string.Join("; ", r.Inspection.Problems));
+    }
+
+    [Fact]
+    public async Task A_marker_neither_an_entity_nor_a_point_of_interest_of_the_room_is_still_refused()
+    {
+        var r = await Upload(await PoiPackAsync(), json: EndMarkers("descent_mark_trap"));
+        Assert.False(r.Accepted);
+        Assert.Contains(r.Inspection.Problems, p => p == "lint: marker: room 'end': marker 'descent_mark_trap' is not in the room");
+    }
+
+    [Fact]
+    public async Task The_sample_without_role_rooms_is_refused_by_the_service_s_trial_link_with_transitions()
+    {
+        var options = new ServiceOptions { MapPool = { MapsPath = Samples.TempDir() } };
+        var service = new PackCatalog(_db.Data, new PackValidator(Samples.Mod, options.MapPool.Depths), new LevelStorage(options.MapPool), options);
+        await using var s = File.OpenRead(await Samples.PackCopyAsync());
+        var r = await service.UploadAsync(Samples.Mod, Samples.Library, s, Samples.ManifestJson, null, PackCatalog.SourceUpload, "t");
+        Assert.Equal(["trial_link: level tf2_descent-trial-crypt: 0 up rooms (none); a level has exactly one unless it says \"up: none\"."],
+            r.Inspection.Problems);
+    }
+
+    [Fact]
+    public async Task A_library_built_for_one_deeper_depth_passes_the_trial_link_at_that_depth()
+    {
+        var json = JsonNode.Parse(Samples.ManifestJson)!.AsObject();
+        foreach (var (_, room) in json["rooms"]!.AsObject())
+            room!["depths"] = new JsonArray(2, 2);
+        var r = await Upload(json: json.ToJsonString());
+        Assert.True(r.Accepted, string.Join("; ", r.Inspection.Problems));
+    }
+
+    [Fact]
+    public async Task A_library_whose_role_rooms_are_all_larger_rooms_is_trial_linked_without_transitions()
+    {
+        var json = JsonNode.Parse(Samples.ManifestJson)!.AsObject();
+        foreach (var role in new[] { "end", "corner" })
+        {
+            json["rooms"]![role]!["cells"] = 2;
+            json["rooms"]![role]!["sockets"] = new JsonArray("east0");
+        }
+        var options = new ServiceOptions { MapPool = { MapsPath = Samples.TempDir() } };
+        var service = new PackCatalog(_db.Data, new PackValidator(Samples.Mod, options.MapPool.Depths), new LevelStorage(options.MapPool), options);
+        await using var s = File.OpenRead(await Samples.PackCopyAsync());
+        var r = await service.UploadAsync(Samples.Mod, Samples.Library, s, json.ToJsonString(), null, PackCatalog.SourceUpload, "t");
+        Assert.True(r.Accepted, string.Join("; ", r.Inspection.Problems));
     }
 }

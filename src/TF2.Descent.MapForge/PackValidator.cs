@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using SourceSharp.Host.Abstractions;
 using SourceSharp.Host.Contracts;
+using SourceSharp.MapTools.Nav;
 using SourceSharp.MapTools.Rooms;
 
 namespace TF2.Descent.MapForge;
@@ -24,7 +25,10 @@ public sealed class PackValidator(string mod, int depths, LinkSettings? link = n
     public const string Budget = "entity_budget";
     public const string TrialLink = "trial_link";
 
-    /// <summary>The trial level: the tools' generator, seed 1, 2 × 2, over the pack's rooms (fixed per library and pack).</summary>
+    /// <summary>
+    /// The trial level: the tools' generator, seed 1, 2 × 2, over the pack's rooms (fixed per library and pack), at
+    /// the shallowest depth they serve (<see cref="TrialDepth"/>).
+    /// </summary>
     public const int TrialSeed = 1, TrialSize = 2;
 
     public async Task<PackInspection> ValidateAsync(PackCandidate c, CancellationToken ct = default)
@@ -60,10 +64,12 @@ public sealed class PackValidator(string mod, int depths, LinkSettings? link = n
             // Lint from the pack's own metadata: its rooms, their entity classes and local names.
             IReadOnlyDictionary<string, RoomEntityCounts> counts;
             IReadOnlyDictionary<string, RoomNameSummary> names;
+            IReadOnlyDictionary<string, IReadOnlySet<string>> pois;
             try
             {
                 counts = await RoomPack.ReadEntityCountsAsync(pack.Stream, pack.Index, ct);
                 names = await RoomPack.ReadNameSummariesAsync(pack.Stream, pack.Index, ct);
+                pois = await PoiTypesAsync(pack, ct);
             }
             catch (Exception e) when (e is LinkException or InvalidDataException or IOException)
             {
@@ -75,6 +81,7 @@ public sealed class PackValidator(string mod, int depths, LinkSettings? link = n
                 var markers = new HashSet<string>(StringComparer.Ordinal);
                 if (counts.TryGetValue(pack.PackName(n), out var cnt)) foreach (var k in cnt.Classes) markers.Add(k.ClassName);
                 if (names.TryGetValue(pack.PackName(n), out var nm)) foreach (var l in nm.LocalNames) markers.Add(l);
+                if (pois.TryGetValue(pack.PackName(n), out var pt)) markers.UnionWith(pt);
                 return new RoomFacts(n, null, markers, RoleKnown: false);
             }).ToList();
             var findings = MapForgeLint.GameRules(c.LibraryJson, facts, mod, depths);
@@ -107,13 +114,18 @@ public sealed class PackValidator(string mod, int depths, LinkSettings? link = n
                 var dir = Path.Combine(Path.GetTempPath(), "mapforge-trial-" + Guid.NewGuid().ToString("N"));
                 try
                 {
-                    var request = new LinkRequest($"{mod}-trial-{c.Library}", 1, 0, TrialSeed, c.Library, c.Path, null, dir)
+                    var larger = OnlyLarger(rooms, "start") || OnlyLarger(rooms, "stairs");
+                    var link = larger ? _link with { Transitions = false } : _link;
+                    report["trialTransitions"] = larger
+                        ? "off: the library's up or down rooms are all larger than one cell, which the tools' generator leaves out"
+                        : link.Transitions ? "on" : "off";
+                    var request = new LinkRequest($"{mod}-trial-{c.Library}", TrialDepth(rooms), 0, TrialSeed, c.Library, c.Path, null, dir)
                     {
                         UpMap = "trial-up", DownMap = "trial-down", GeneratedRows = TrialSize, GeneratedColumns = TrialSize, Rooms = rooms,
                     };
-                    var yaml = await LinkedMapCompiler.LevelFileAsync(pack, request, _link, ct);
+                    var yaml = await LinkedMapCompiler.LevelFileAsync(pack, request, link, ct);
                     var level = LevelYaml.Parse(yaml, request.MapName);
-                    var (_, _, _, log) = await PackLinker.LinkAsync(pack, level, System.Text.Encoding.UTF8.GetBytes(yaml), request.MapName, dir, _link, ct);
+                    var (_, _, _, log) = await PackLinker.LinkAsync(pack, level, System.Text.Encoding.UTF8.GetBytes(yaml), request.MapName, dir, link, ct);
                     report["trialLevel"] = yaml;
                     report["trialLog"] = log;
                 }
@@ -128,6 +140,42 @@ public sealed class PackValidator(string mod, int depths, LinkSettings? link = n
             }
             return Done(problems, report, packId, version, rooms, trial);
         }
+    }
+
+    /// <summary>
+    /// Each room's points of interest by type, from its navigation (turn 0): the tools compile an
+    /// <c>info_poi</c> into the room's nav and strip the entity, so its <c>poi_type</c> (a marker
+    /// library.json names) is in no entity count. A room without navigation has none.
+    /// </summary>
+    public static async Task<IReadOnlyDictionary<string, IReadOnlySet<string>>> PoiTypesAsync(OpenPack pack, CancellationToken ct)
+    {
+        var result = new Dictionary<string, IReadOnlySet<string>>(StringComparer.Ordinal);
+        foreach (var entry in pack.Index.Entries)
+        {
+            if (entry.Find(RoomNavSection.Tag(0)) is not { } section) continue;
+            var bytes = await RoomPack.ReadSectionAsync(pack.Stream, pack.Index, section, ct);
+            if (RoomNavSection.Read(bytes) is not { } nav) continue;
+            result[entry.Name] = nav.Pois.Select(p => p.Type).ToHashSet(StringComparer.Ordinal);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// The depth the trial level is linked at: the shallowest any room serves, so a library built for one
+    /// depth (a game's per-depth library, every room at [n, n]) links its own rooms; 1 when none says.
+    /// </summary>
+    public static int TrialDepth(IReadOnlyList<RoomInfo> rooms) => rooms.Count == 0 ? 1 : Math.Max(1, rooms.Min(r => r.MinDepth));
+
+    /// <summary>
+    /// Whether the rooms tagged <paramref name="tag"/> exist and are all larger than one cell. The tools'
+    /// generator (the trial's layout) leaves larger rooms out, so it cannot place that role from such a
+    /// library (a boss depth's arrival and exit, plan X2): the trial level links the library's rooms of one
+    /// cell without transitions. A real level of it is laid by the rules module (D-H7), which places them.
+    /// </summary>
+    public static bool OnlyLarger(IReadOnlyList<RoomInfo> rooms, string tag)
+    {
+        var tagged = rooms.Where(r => r.Tags.Contains(tag)).ToList();
+        return tagged.Count > 0 && tagged.All(r => r.CellsX * r.CellsY > 1);
     }
 
     static IReadOnlyList<RoomInfo> RoomsFor(string? json, IReadOnlyList<string> names)

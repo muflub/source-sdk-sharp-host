@@ -166,6 +166,38 @@ public sealed class PackCatalogFacts : IAsyncLifetime
         Assert.Equal(baked.Id, (await At(1))!.PackId);
     }
 
+    /// <summary>The fake validator's answer with every room at <paramref name="depth"/> alone (a game's library per depth).</summary>
+    sealed class OneDepthValidator(int depth) : IPackValidator
+    {
+        readonly FakePackValidator _fake = new(Mod);
+
+        public async Task<PackInspection> ValidateAsync(PackCandidate c, CancellationToken ct = default)
+        {
+            var i = await _fake.ValidateAsync(c, ct);
+            return i with { Rooms = [.. i.Rooms.Select(r => r with { MinDepth = depth, MaxDepth = depth })] };
+        }
+    }
+
+    async Task<PackRecord> BakeFor(int depth, string library)
+    {
+        var catalog = new PackCatalog(_db.Data, new OneDepthValidator(depth), new LevelStorage(Options.MapPool), Options);
+        using var s = new MemoryStream(FakePack.Bytes(library, ["start", "hall", "stairs"]));
+        var r = await catalog.UploadAsync(Mod, library, s, "{}", null, PackCatalog.SourceBake, "admin@localhost");
+        Assert.True(r.Accepted, string.Join("; ", r.Inspection.Problems));
+        return r.Pack;
+    }
+
+    [Fact]
+    public async Task Auto_activate_gives_a_bake_only_the_unassigned_depths_its_rooms_serve()
+    {
+        Options.MapPool.AutoActivateBakes = true;
+        var d1 = await BakeFor(1, "descent_d01");
+        Assert.Equal(d1.Id, (await At(1))!.PackId);
+        Assert.Null(await At(2));
+        var d2 = await BakeFor(2, "descent_d02");
+        Assert.Equal((d1.Id, d2.Id), ((await At(1))!.PackId, (await At(2))!.PackId));
+    }
+
     [Fact]
     public async Task Auto_activate_leaves_pinned_depths_alone()
     {

@@ -261,6 +261,23 @@ Every 1.2 member has a default body; a 1.0 or 1.1 rules module still loads and b
 | `Swap(lease, a, b)`: equip ↔ backpack, belt ↔ backpack, an equip through a full backpack | `PlaceRefusal` for both destinations | exchanges the two items' container and slot in one write; one refusal refuses both |
 | `Merge(lease, from, into)`: two partial stacks | `Merge(source, target)`: `[target]` with the source `Consumed`, or `[target, what is left]`, re-encoded | keeps the count (`rules_bad_merge` if the two stacks' total changes); returns [into, from]. Without the member, `unsupported` |
 
+### SDK 2.9.1
+
+`LootCorpse(lease)` places the corpse as the game's own recovery does (Descent's
+`InventoryRules.Recover`); until 2.9.0 it put everything into backpack cells.
+
+1. Worn items go back on to their old equipment slot, in slot order, when that slot is free and
+   `PlaceRefusal` takes the item there; then belt items to their old belt slot, the same way.
+2. Everything else, and whatever could not go back, goes into the first free backpack cell. What
+   does not fit stays on the corpse with its place kept, for the next loot.
+3. An item packed only because a **starting-kit item** (minted at creation or at a death) holds
+   its old equipment or belt slot takes that slot back when `PlaceRefusal` takes it, and the kit
+   item moves to the backpack cell it got: a swap, so the backpack never fills by it.
+
+The result is every item that moved, as it is after: the corpse's items, then any kit item they
+displaced. No proto or contract change: Contracts stays 1.3.0. Not published as a package of its own: SDK
+2.10.0 is the first package that carries it.
+
 ### SDK 2.9.0 / Contracts 1.3.0
 
 Rulings of 2026-11-22, and one 1.3 member (with a default body; a 1.0 to 1.2 rules module
@@ -270,6 +287,27 @@ still loads and behaves as before).
 |---|---|---|
 | `RecordDeath(lease, position)`, as before | nothing new: `StartingKit(className, sheet, seed)` (1.1) | **the Australium stays with the character**: the corpse takes items only. A corpse written before 2.9 still holds what it took, and looting, the reap and Lost & Found still return it. After the carried items move to the corpse, a softcore character is minted the class's `StartingKit` in the same write (audit `character.death` counts it as `kit`, mint reason `respawn_kit`). The death result is still the corpse's items alone; the kit is on the character. A hardcore character falls and gets none. A kit your rules refuse refuses the death (`rules_bad_kit`), which then moves nothing. Every death mints a kit, so price kit items at 0 in `Price(…, Sell)` or dying farms them |
 | nothing: the admin UI's character edit | `ValidateEdit(before, after)` | the edit asks this, never `ValidateCheckpoint`, so rules that make an empty `CheckpointEvidence` earn nothing can still let an operator raise XP or level. The default is the 1.2 behavior: `ValidateCheckpoint(before, after, empty evidence)`. A game server's checkpoint still asks `ValidateCheckpoint` |
+
+No proto change.
+
+### SDK 2.10.1 / Contracts 1.4.1
+
+One 1.4.1 addition, optional: a 1.0 to 1.4.0 rules module still loads and behaves as before.
+
+| game side | rules side | what the host does |
+|---|---|---|
+| `MintDrops(lease, killSeq, robot, KillTiers.Potion)` (tier -2) when the seat's roll gave a potion, not an item | `KillPotion(instanceSeed, killSeq, robot, depth, partySize, roller)`: the potion that roll gave, as the `RolledItem` to mint, or null | replays it with the killer's sheet, as a fallback mint replays `KillRoll`, and mints the potion to the floor for the killer (mint reason `kill_potion`), once per kill; a roll with no potion is refused `forged_reveal`. The SDK counts it in neither `ReserveFallbacks` nor `BossMints`. The default is none, so a module without the member refuses every potion mint |
+
+No proto change (the tier field's comment names -2).
+
+### SDK 2.10.0 / Contracts 1.4.0
+
+Two 1.4 additions, both optional: a 1.0 to 1.3 rules module still loads and behaves as before.
+
+| game side | rules side | what the host does |
+|---|---|---|
+| nothing new: `Reveal`, `MintDrops` (a fallback tier) and `KillAustralium` as before | `KillRoll(instanceSeed, killSeq, robot, depth, partySize, roller)`: the rolling character's sheet, so a hero's magic find can raise the item chance | replays every reveal and fallback mint with the sheet it holds for the revealing character (the killer for a mint and a pile): **the sheet of the last checkpoint**, so roll in the game with the sheet the host holds, or a find gained since then reveals an item the replay does not give (`forged_reveal`). The default is the 1.0 `KillRoll`, which takes no player |
+| nothing | `LayoutKey.Rooms`' `RoomInfo` gains `CellsX`, `CellsY` and `Sockets` (`DoorSocket(RoomSide, Offset)`: the unturned wall and the cell edge along it, the map tools' `east1` = `(East, 1)`) | fills them from `library.json`: a room's `sockets` by the tools' names (with `cells` for a larger, square room), else a one-cell room's `doors`, else `Sockets = null` (also a larger room listing only its doors, which do not say which cell edges open) (a pack uploaded before 2.10, whose `.rooms.json` has none: read the doors from the name as before). Lint refuses a socket that is not a wall and a cell edge (`socket`) |
 
 No proto change.
 

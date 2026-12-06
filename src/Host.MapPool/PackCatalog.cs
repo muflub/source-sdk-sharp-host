@@ -130,7 +130,7 @@ public sealed partial class PackCatalog(IHostData data, IPackValidator validator
                 await tx.Audit.Write("pack.added", $"{mod}/{library}/{version}", null,
                     new { r.Id, source, r.Sha256, r.Bytes, trialLinkMs = (long)inspection.TrialLink.TotalMilliseconds }, actor);
                 if (source == SourceBake && options.MapPool.AutoActivateBakes)
-                    await AutoActivate(tx, r, actor);
+                    await AutoActivate(tx, r, inspection.Rooms, actor);
                 return r;
             }, ct);
             signal?.Pulse();
@@ -164,14 +164,20 @@ public sealed partial class PackCatalog(IHostData data, IPackValidator validator
         return (total, Convert.ToHexStringLower(sha.GetHashAndReset()));
     }
 
-    /// <summary>AutoActivateBakes: a bake's new version moves every unpinned depth that links from this library, and every unassigned depth.</summary>
-    async Task AutoActivate(IWriteTx tx, PackRecord pack, string actor)
+    /// <summary>
+    /// AutoActivateBakes: a bake's new version moves every unpinned depth that links from this library, and every
+    /// unassigned depth, of the depths its rooms serve (any room's [min, max] holds it; every depth when the rooms
+    /// are unknown). A game with a library per depth bakes them one after another, and the first must not take
+    /// the depths the others are built for.
+    /// </summary>
+    async Task AutoActivate(IWriteTx tx, PackRecord pack, IReadOnlyList<RoomInfo> rooms, string actor)
     {
         var before = await tx.Library.Assignments(pack.Mod);
         var libraryOf = new Dictionary<long, string>();
         foreach (var a in before)
             libraryOf[a.PackId] = (await tx.Library.GetPack(a.PackId))?.Library ?? "";
         var depths = Enumerable.Range(1, options.MapPool.Depths)
+            .Where(d => rooms.Count == 0 || rooms.Any(r => d >= r.MinDepth && d <= r.MaxDepth))
             .Where(d => before.FirstOrDefault(a => a.Depth == d) is not { } a || (!a.Pinned && libraryOf[a.PackId] == pack.Library))
             .ToList();
         if (depths.Count == 0) return;

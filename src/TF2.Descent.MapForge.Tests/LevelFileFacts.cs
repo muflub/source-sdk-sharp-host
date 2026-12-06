@@ -77,6 +77,24 @@ public sealed class LevelFileFacts
         Assert.Throws<ArgumentException>(() => LevelFileWriter.ToGrid(plan, Samples.Library, "x", null));
     }
 
+    static readonly IReadOnlyList<RoomInfo> Arena = [new RoomInfo("arena", ["boss_arena"], 1, 5, 5) { CellsX = 2, CellsY = 2 }];
+
+    [Fact]
+    public void A_larger_room_writes_its_anchor_and_marks_every_other_cell_it_covers()
+    {
+        var plan = new LevelPlan(2, 3, [new("arena", 0, 1, 90, "fill")], "arena", "arena");
+        var grid = LevelFileWriter.ToGrid(plan, Samples.Library, "x", null, Arena);
+        string Token(int row, int column) => grid.Cells[row * 3 + column]?.Room ?? "~";
+        Assert.Equal(["~", "arena", "+", "~", "+", "+"], [Token(0, 0), Token(0, 1), Token(0, 2), Token(1, 0), Token(1, 1), Token(1, 2)]);
+    }
+
+    [Fact]
+    public void A_larger_room_that_overruns_the_grid_is_refused()
+    {
+        var plan = new LevelPlan(2, 2, [new("arena", 0, 1, 0, "fill")], "arena", "arena");
+        Assert.Throws<ArgumentException>(() => LevelFileWriter.ToGrid(plan, Samples.Library, "x", null, Arena));
+    }
+
     [Fact]
     public void Two_rooms_in_one_cell_are_refused()
     {

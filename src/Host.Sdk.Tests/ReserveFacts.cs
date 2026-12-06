@@ -132,6 +132,22 @@ public class ReserveFacts
     }
 
     [Fact]
+    public async Task A_kills_potion_mints_synchronously_and_is_counted_as_neither()
+    {
+        await using var h = await SdkHarness.Start();
+        var l = await LevelWithLease(h);
+        var sheet = FakeGameRules.SheetCodec.Write(new FakeGameRules.Sheet("scout", "x", 1, 0, 0, false, false));
+        uint kill = 0;
+        while (h.Rules.KillPotion(Seed, kill, "heavy", Depth, 1, sheet) is null) kill++;
+
+        var drops = await l.Sdk.Pumped(l.Sdk.Items.MintDrops(l.Lease, kill, "heavy", KillTiers.Potion));
+
+        var item = Assert.Single(drops.Value);
+        Assert.Equal((HostOwnerKind.World, "health_small"), (item.Owner, item.BaseType));
+        Assert.Equal((0L, 0L), (l.Sdk.Metrics.BossMints, l.Sdk.Metrics.ReserveFallbacks));
+    }
+
+    [Fact]
     public async Task Reveal_moves_the_popped_item_into_the_world()
     {
         await using var h = await SdkHarness.Start();

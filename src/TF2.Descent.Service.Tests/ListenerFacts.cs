@@ -59,6 +59,21 @@ public class ListenerFacts
     }
 
     [Fact]
+    public async Task The_pool_layout_is_read_from_the_MapPoolLayout_section()
+    {
+        await using var app = TestService.Build(new() { ["MapPoolLayout:ToolLayout"] = "false", ["MapPoolLayout:Rows"] = "4" });
+        var layout = app.Services.GetRequiredService<SourceSharp.Host.Abstractions.MapPoolLayoutOptions>();
+        Assert.Equal((false, 4), (layout.ToolLayout, layout.Rows));
+    }
+
+    [Fact]
+    public async Task Without_a_MapPoolLayout_section_the_pool_lays_levels_with_the_tools()
+    {
+        await using var app = TestService.Build(new());
+        Assert.True(app.Services.GetRequiredService<SourceSharp.Host.Abstractions.MapPoolLayoutOptions>().ToolLayout);
+    }
+
+    [Fact]
     public async Task A_non_loopback_admin_address_fails_on_start()
     {
         var app = TestService.Build(new()

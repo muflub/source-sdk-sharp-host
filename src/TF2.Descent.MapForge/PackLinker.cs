@@ -176,6 +176,10 @@ public static class PackLinker
             using var buffer = new MemoryStream();
             await BspFile.SaveAsync(link.Bsp, buffer, BspWriteMode.Canonical, ct);
             var bytes = buffer.ToArray();
+            // The linker writes a turned room's faces with the wrong side flag: fixed before anything reads the bytes
+            // (the .map2d's checksum below is the fixed map's).
+            var turned = FaceSides.Fix(bytes);
+            log.AppendLine($"face sides: {turned} turned-room face(s) set to draw from the front");
             var bspPath = Path.Combine(outputDirectory, mapName + ".bsp");
             await File.WriteAllBytesAsync(bspPath, bytes, ct);
             log.AppendLine($"linked {mapName}: {link.Plan.Layout.Rooms.Count} rooms, {link.Vis.ClusterCount} clusters, {bytes.Length} bytes");

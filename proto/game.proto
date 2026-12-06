@@ -389,7 +389,7 @@ message MintDropsRequest {
   int32 depth = 5;
   repeated string nearby_members = 6;
   uint32 kill_seq = 7;
-  int32 tier = 8;              // >= 0: the empty-reserve fallback for this tier; -1: a boss table
+  int32 tier = 8;              // >= 0: the empty-reserve fallback for this tier; -1: a boss table; -2: the kill's potion (2.10.1)
   Vec3 position = 9;
 }
 

@@ -385,8 +385,16 @@ public class ItemFacts
         Assert.Equal(4, died.Value.Count);
         Assert.All(died.Value, i => Assert.Equal(HostOwnerKind.Corpse, i.Owner));
         var looted = await w.Level.Pumped(w.Level.Items.LootCorpse(lease));
-        Assert.Contains(item.Id, looted.Value.Select(i => i.Id));
-        Assert.All(looted.Value, i => Assert.Equal((HostOwnerKind.Character, HostContainer.Backpack), (i.Owner, i.Container)));
+        // 2.9.1: the backpack item is packed; the old kit takes its belt slots back from the kit the
+        // death gave, which moves to the backpack (the result lists the corpse's items, then the kit's).
+        Assert.Equal(7, looted.Value.Count);
+        Assert.All(looted.Value, i => Assert.Equal(HostOwnerKind.Character, i.Owner));
+        var corpse = died.Value.Select(i => i.Id).ToHashSet();
+        Assert.Equal(HostContainer.Backpack, looted.Value.Single(i => i.Id == item.Id).Container);
+        var cells = looted.Value.Where(i => i.Container == HostContainer.Backpack).Select(i => i.Slot).ToList();
+        Assert.Equal(cells.Count, cells.Distinct().Count());
+        Assert.All(looted.Value.Where(i => i.Id != item.Id && corpse.Contains(i.Id)), i => Assert.Equal(HostContainer.Belt, i.Container));
+        Assert.All(looted.Value.Where(i => !corpse.Contains(i.Id)), i => Assert.Equal(HostContainer.Backpack, i.Container));
     }
 
     [Fact]

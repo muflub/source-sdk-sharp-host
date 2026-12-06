@@ -40,6 +40,10 @@ public sealed class LintFacts
         await AcceptedThenRefused(MapForgeLint.Tools, vmf: v => v.Replace("\"name\" \"tee\"", "\"name\" \"cross\""));
 
     [Fact]
+    public async Task A_socket_that_is_not_a_wall_is_refused() =>
+        await AcceptedThenRefused(MapForgeLint.Socket, m => { Room(m, "tee")["sockets"] = new JsonArray("up"); return m; });
+
+    [Fact]
     public async Task A_missing_manifest_is_refused()
     {
         Assert.Empty(await Lint());

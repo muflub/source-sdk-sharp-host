@@ -146,14 +146,15 @@ public class ContainerFacts
     }
 
     [Fact]
-    public async Task Looting_a_corpse_puts_equipped_items_in_backpack_cells()
+    public async Task Looting_a_corpse_puts_an_equipped_item_back_on()
     {
+        // 2.9.1: back where it was worn (LootCorpseFacts has the whole rule); 2.9.0 packed it.
         var (h, ch) = await On();
         await using var _ = h;
         var hat = await h.Give(ch, slot: 0);
         await Move(h, ch, hat.Id, ItemContainer.Equipped, 3);
         await h.W(tx => h.Ledger.RecordDeath(tx, h.Level, ch, h.Token(ch), h.Req()));
         var looted = Assert.Single(await h.W(tx => h.Ledger.LootCorpse(tx, h.Level, ch, h.Token(ch), h.Req())));
-        Assert.Equal((ItemContainer.Backpack, 0), (looted.Container, looted.Slot));
+        Assert.Equal((ItemContainer.Equipped, 3), (looted.Container, looted.Slot));
     }
 }

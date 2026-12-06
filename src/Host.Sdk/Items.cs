@@ -27,6 +27,16 @@ public interface IReserve
     Task<HostResult<RevealOutcome>> Reveal(HostItem item, uint killSeq, string robotTemplate, IReadOnlyList<string>? nearbyMembers = null, Vector3 position = default);
 }
 
+/// <summary>The <see cref="IItems.MintDrops"/> tiers below zero: what a kill mints besides its reserve fallback.</summary>
+public static class KillTiers
+{
+    /// <summary>A boss's or champion's own table, per player.</summary>
+    public const int Boss = -1;
+
+    /// <summary>The potion the killer's roll gave instead of an item (2.10.1, contract 1.4.1 <c>KillPotion</c>).</summary>
+    public const int Potion = -2;
+}
+
 /// <summary>§6.3: the ledger as typed calls. Every write carries its lease; no item is ever created here.</summary>
 public interface IItems
 {
@@ -34,7 +44,10 @@ public interface IItems
     IReserve OpenReserve(ICharacterLease lease);
     /// <summary>
     /// The synchronous mint: <paramref name="tier"/> ≥ 0 is the empty-reserve fallback for one kill
-    /// (counted in <see cref="IHostMetrics.ReserveFallbacks"/>), -1 a boss or champion table.
+    /// (counted in <see cref="IHostMetrics.ReserveFallbacks"/>), -1 (<see cref="KillTiers.Boss"/>) a boss or
+    /// champion table (<see cref="IHostMetrics.BossMints"/>), -2 (<see cref="KillTiers.Potion"/>, 2.10.1) the
+    /// potion the killer's roll of the kill gave instead of an item, which the host replays (contract 1.4.1
+    /// <c>KillPotion</c>) and counts in neither.
     /// </summary>
     Task<HostResult<IReadOnlyList<HostItem>>> MintDrops(ICharacterLease killer, uint killSeq, string robotTemplate, int tier,
         IReadOnlyList<string>? nearbyMembers = null, Vector3 position = default);
@@ -120,6 +133,14 @@ public interface IItems
     /// <see cref="GetBackpack"/> and the next join show). A hardcore character falls and gets none.
     /// </summary>
     Task<HostResult<IReadOnlyList<HostItem>>> RecordDeath(ICharacterLease lease, Vector3 position = default);
+    /// <summary>
+    /// The hero's own corpse on this level back onto them. 2.9.1 places it as the game's own recovery does:
+    /// worn items back on to their old equipment slot, belt items to their old belt slot (when free
+    /// and the rules take them there), the rest into backpack cells; what does not fit stays on the
+    /// corpse. An item packed only because a starting-kit item holds its old slot takes it back, and
+    /// the kit item moves to that backpack cell. Returns every item that moved, as it is after: the
+    /// corpse's, then any kit item displaced.
+    /// </summary>
     Task<HostResult<IReadOnlyList<HostItem>>> LootCorpse(ICharacterLease lease);
     Task<HostResult<IReadOnlyList<HostItem>>> ListWorldItems();
 }
@@ -285,7 +306,7 @@ internal sealed class Items(SdkCore core) : IItems
     public Task<HostResult<IReadOnlyList<HostItem>>> MintDrops(ICharacterLease killer, uint killSeq, string robotTemplate, int tier,
         IReadOnlyList<string>? nearbyMembers = null, Vector3 position = default)
     {
-        if (tier >= 0) core.Metrics.Fallback(); else core.Metrics.Boss();
+        if (tier >= 0) core.Metrics.Fallback(); else if (tier == KillTiers.Boss) core.Metrics.Boss();
         var request = new P.MintDropsRequest
         {
             RequestId = Rpc.NewRequestId(), KillerCharacter = killer.CharacterId, RobotTemplate = robotTemplate, KillSeq = killSeq, Tier = tier,

@@ -48,7 +48,7 @@ public sealed class LinkedMapCompiler(LinkSettings? settings = null) : IMapCompi
         var keys = settings.Transitions ? new LevelKeys(r.UpMap, r.DownMap) : null;
         if (r.Plan is { } plan)
         {
-            try { return LevelFileWriter.Write(plan, r.Library, r.MapName, keys); }
+            try { return LevelFileWriter.Write(plan, r.Library, r.MapName, keys, rooms: r.Rooms); }
             catch (ArgumentException e) { throw new MapCompileFailure($"layout: {e.Message}", ""); }
         }
 
