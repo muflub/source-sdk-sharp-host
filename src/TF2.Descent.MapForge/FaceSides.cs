@@ -6,13 +6,19 @@ namespace TF2.Descent.MapForge;
 /// A linked level's turned rooms drawn from the front. The engine files every world face on the BSP node whose
 /// plane it lies on and draws it only when the eye is on the side its flag names: side 0 faces the way the node's
 /// plane does, side 1 the other way (vbsp writes face plane == node plane with side 0, or the node plane's pair with
-/// side 1). The map tools' <c>LevelLinker</c> gets the flag wrong for every face of a room the layout turns (90, 180,
-/// 270): the face's own plane faces into the room, its flag says the other way, so the engine culls it from inside the
-/// room and the void shows through (live 2026-12-06, a hosted depth 1: 409 of 2,993 node faces, every one in a turned
-/// room; white under HDR, black in LDR). The game's own <c>make descent-level</c> fixes the same in
-/// <c>tools/descent-face-sides</c>; the host links without it, so it fixes the bytes here before they are written.
-/// Both face lumps are fixed (LDR, and HDR, which an HDR client draws from). Faces are fixed-size records, so the file
-/// is patched in place and no lump moves.
+/// side 1). The map tools' <c>LevelLinker</c> before MapTools 1.0.8 (map tools 35984c3) got the flag wrong for every
+/// face of a room the layout turns (90, 180, 270): the face's own plane faced into the room, its flag said the other
+/// way, so the engine culled it from inside the room and the void showed through (live 2026-12-06, a hosted depth 1:
+/// 409 of 2,993 node faces, every one in a turned room; white under HDR, black in LDR).
+/// <para>
+/// The linker now writes the flag, so against current map tools <see cref="Fix"/> changes nothing; it stays as a
+/// guard because the host builds against whatever checkout <c>roots.props</c> names (no version pin; the Makefile's
+/// default is the shared sibling checkout, which may lag), and a level linked by older tools would otherwise ship its
+/// turned rooms drawn from behind. <see cref="PackLinker"/> logs how many faces it set; <c>FaceSidesFacts</c> holds
+/// that at 0, so a regression in the map tools fails the host's suite instead of hiding behind the guard. Both face
+/// lumps are covered (LDR, and HDR, which an HDR client draws from). Faces are fixed-size records, so the file is
+/// patched in place and no lump moves.
+/// </para>
 /// </summary>
 public static class FaceSides
 {
